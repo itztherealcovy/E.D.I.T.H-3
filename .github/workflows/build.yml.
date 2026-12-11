@@ -1,1 +1,111 @@
+name: Build EDITH
 
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android packages
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Extract project
+        run: |
+          mkdir -p extracted/project
+          ZIP_PATH=$(find . -maxdepth 2 -name 'EDITH-v0.2.zip' -not -path './extracted/*' -print -quit)
+
+          if [ -z "$ZIP_PATH" ] && [ -f E.D.I.T.H--main.zip ]; then
+            mkdir -p extracted/outer
+            unzip -o E.D.I.T.H--main.zip -d extracted/outer
+            ZIP_PATH=$(find extracted/outer -type f -name 'EDITH-v0.2.zip' -print -quit)
+          fi
+
+          if [ -z "$ZIP_PATH" ]; then
+            echo "ERROR: EDITH-v0.2.zip not found"
+            ls -la
+            exit 1
+          fi
+
+          unzip -o "$ZIP_PATH" -d extracted/project
+
+      - name: Fix Speaker.kt
+        run: |
+          DEST="extracted/project/edith/app/src/main/java/com/edith/assistant/Speaker.kt"
+
+          if [ ! -f "$DEST" ]; then
+            echo "ERROR: Speaker.kt not found"
+            find extracted -name 'Speaker.kt'
+            exit 1
+          fi
+
+          cat > "$DEST" <<'EOF'
+          package com.edith.assistant
+
+          import android.content.Context
+          import android.speech.tts.TextToSpeech
+          import java.util.Locale
+
+          class Speaker(context: Context) {
+
+              private var ready = false
+              private lateinit var tts: TextToSpeech
+
+              init {
+                  tts = TextToSpeech(context) { status ->
+                      if (status == TextToSpeech.SUCCESS) {
+                          tts.language = Locale.getDefault()
+                          ready = true
+                      }
+                  }
+              }
+
+              fun say(text: String) {
+                  if (ready) {
+                      tts.speak(
+                          text,
+                          TextToSpeech.QUEUE_FLUSH,
+                          null,
+                          "edith"
+                      )
+                  }
+              }
+
+              fun shutdown() {
+                  if (::tts.isInitialized) {
+                      tts.stop()
+                      tts.shutdown()
+                  }
+              }
+          }
+          EOF
+
+          echo "Speaker.kt replaced with corrected version."
+
+      - name: Build APK
+        working-directory: extracted/project/edith
+        run: |
+          gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EDITH-apk
+          path: extracted/project/edith/app/build/outputs/apk/debug/app-debug.apk
