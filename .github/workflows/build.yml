@@ -1,5 +1,5 @@
 
-name: Build EDITH v0.2
+name: Build EDITH v0.2.2
 
 on:
   workflow_dispatch:
@@ -19,95 +19,40 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-      - name: Install Android packages
+      - name: Check ZIP
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Extract project
-        run: |
-          mkdir -p extracted/project
-
-          ZIP_PATH=$(find . -maxdepth 2 -name 'EDITH-v0.2.zip' -not -path './extracted/*' -print -quit)
-
-          if [ -z "$ZIP_PATH" ] && [ -f E.D.I.T.H--main.zip ]; then
-            mkdir -p extracted/outer
-            unzip -o E.D.I.T.H--main.zip -d extracted/outer
-            ZIP_PATH=$(find extracted/outer -type f -name 'EDITH-v0.2.zip' -print -quit)
-          fi
-
-          if [ -z "$ZIP_PATH" ]; then
-            echo "ERROR: EDITH-v0.2.zip not found"
-            ls -la
+          test -f EDITH-v0.2.zip || {
+            echo "EDITH-v0.2.zip not found!"
             exit 1
-          fi
-
-          unzip -o "$ZIP_PATH" -d extracted/project
-
-      - name: Fix Speaker.kt
-        run: |
-          DEST="extracted/project/edith/app/src/main/java/com/edith/assistant/Speaker.kt"
-
-          if [ ! -f "$DEST" ]; then
-            echo "ERROR: Speaker.kt not found"
-            find extracted -name 'Speaker.kt'
-            exit 1
-          fi
-
-          cat > "$DEST" <<'EOF'
-          package com.edith.assistant
-
-          import android.content.Context
-          import android.speech.tts.TextToSpeech
-          import java.util.Locale
-
-          class Speaker(context: Context) {
-
-              private var ready = false
-              private lateinit var tts: TextToSpeech
-
-              init {
-                  tts = TextToSpeech(context) { status ->
-                      if (status == TextToSpeech.SUCCESS) {
-                          tts.language = Locale.getDefault()
-                          ready = true
-                      }
-                  }
-              }
-
-              fun say(text: String) {
-                  if (ready) {
-                      tts.speak(
-                          text,
-                          TextToSpeech.QUEUE_FLUSH,
-                          null,
-                          "edith"
-                      )
-                  }
-              }
-
-              fun shutdown() {
-                  if (::tts.isInitialized) {
-                      tts.stop()
-                      tts.shutdown()
-                  }
-              }
           }
-          EOF
 
-          echo "Speaker.kt replaced successfully."
+      - name: Extract EDITH
+        run: |
+          mkdir -p edith
+          unzip -q EDITH-v0.2.zip -d edith
+
+      - name: Find Android project
+        run: |
+          PROJECT_DIR=$(find edith -name settings.gradle -o -name settings.gradle.kts | head -n 1 | xargs dirname)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Gradle project not found!"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found project: $PROJECT_DIR"
 
       - name: Build APK
-        working-directory: extracted/project/edith
         run: |
-          gradle wrapper --gradle-version 8.7
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          gradle -p "$PROJECT_DIR" assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: EDITH-v0.2
-          path: extracted/project/edith/app/build/outputs/apk/debug/app-debug.apk
+          name: EDITH-v0.2.2
+          path: edith/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
